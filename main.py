@@ -793,6 +793,7 @@ def reg_send_otp(db:Session,req:RegistrationRequest,request:Request):
     if req.last_sent_at:
         recent=req.last_sent_at.replace(tzinfo=req.last_sent_at.tzinfo or UTC)
         if now<recent+timedelta(seconds=60):
+            db.rollback()  # Drop a pending rate-limit insert on a throttled retry.
             raise HTTPException(429,'انتظر دقيقة قبل طلب رمز تحقق جديد')
     code=f'{secrets.randbelow(1000000):06d}'
     nonce=secrets.token_urlsafe(24)
@@ -894,6 +895,7 @@ def register_resend(data:RegistrationEmailBody,request:Request,db:Session=Depend
     if reg and reg.status=='otp_pending' and reg.last_sent_at:
         recent=reg.last_sent_at.replace(tzinfo=reg.last_sent_at.tzinfo or UTC)
         if NOW()<recent+timedelta(seconds=60):
+            db.rollback()  # Release the DB lock and discard a denied send attempt.
             raise HTTPException(429,'انتظر دقيقة قبل طلب رمز تحقق جديد')
     if reg and reg.status=='otp_pending':
         reg_send_otp(db,reg,request)
