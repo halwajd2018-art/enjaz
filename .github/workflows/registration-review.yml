@@ -68,3 +68,80 @@ jobs:
           grep -qi '^x-frame-options: DENY' /tmp/enjaz-staging-headers
           grep -qi '^referrer-policy: no-referrer' /tmp/enjaz-staging-headers
           grep -qi '^cache-control: no-store' /tmp/enjaz-staging-headers
+
+  isolated-postgres-restore-drill:
+    name: Restore drill on two throwaway PostgreSQL databases (NO production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: enjaz_ci
+          POSTGRES_PASSWORD: local_test_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U enjaz_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: enjaz_ci
+      PGPASSWORD: local_test_only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure PostgreSQL client tools are available
+        run: |
+          if ! command -v pg_dump >/dev/null || ! command -v pg_restore >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-client-16
+          fi
+          pg_dump --version
+      - name: Create two separate fixture databases (synthetic data only)
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -d postgres <<'SQL'
+          CREATE DATABASE enjaz_fixture_source;
+          CREATE DATABASE enjaz_fixture_target;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -d enjaz_fixture_source <<'SQL'
+          CREATE TABLE users (id integer PRIMARY KEY, full_name text NOT NULL);
+          CREATE TABLE tasks (id integer PRIMARY KEY, assigned_to integer REFERENCES users(id), title text NOT NULL);
+          INSERT INTO users(id, full_name) VALUES (1, 'Synthetic person A'), (2, 'Synthetic person B');
+          INSERT INTO tasks(id, assigned_to, title) VALUES (5, 1, 'Synthetic task A'), (6, 2, 'Synthetic task B');
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -d enjaz_fixture_target <<'SQL'
+          CREATE SCHEMA restore_drill_guard;
+          CREATE TABLE restore_drill_guard.authorization(marker text PRIMARY KEY);
+          INSERT INTO restore_drill_guard.authorization(marker) VALUES ('ENJAZ_ISOLATED_RESTORE_TARGET_ONLY');
+          SQL
+      - name: Reject attempts to restore into the source or without explicit acknowledgment
+        env:
+          SOURCE_DATABASE_URL: postgresql://enjaz_ci:local_test_only@localhost:5432/enjaz_fixture_source
+          TARGET_DATABASE_URL: postgresql://enjaz_ci:local_test_only@localhost:5432/enjaz_fixture_source
+          ISOLATED_RESTORE_ACK: I_VERIFIED_TARGET_IS_ISOLATED
+        run: |
+          set -euo pipefail
+          if bash scripts/backup_restore_drill.sh > /tmp/source-refusal.log 2>&1; then
+            echo 'ERROR: restore into the source must be rejected' >&2
+            exit 1
+          fi
+          grep -q 'identical source and target connection strings' /tmp/source-refusal.log
+      - name: Perform safe restore to isolated target and verify synthetic records
+        env:
+          SOURCE_DATABASE_URL: postgresql://enjaz_ci:local_test_only@localhost:5432/enjaz_fixture_source
+          TARGET_DATABASE_URL: postgresql://enjaz_ci:local_test_only@localhost:5432/enjaz_fixture_target
+          ISOLATED_RESTORE_ACK: I_VERIFIED_TARGET_IS_ISOLATED
+        run: |
+          set -euo pipefail
+          bash scripts/backup_restore_drill.sh > /tmp/synthetic-restore.log 2>&1
+          grep -q 'RESTORE DRILL PASSED' /tmp/synthetic-restore.log
+          grep -q 'users=2 tasks=2' /tmp/synthetic-restore.log
+          # Show only non-sensitive smoke-test result.
+          grep -E 'RESTORE DRILL PASSED|Target aggregate rows:' /tmp/synthetic-restore.log
+          test "$(psql -X -qAt -v ON_ERROR_STOP=1 -d enjaz_fixture_source -c 'SELECT count(*) FROM users')" = "2"
+          test "$(psql -X -qAt -v ON_ERROR_STOP=1 -d enjaz_fixture_target -c 'SELECT count(*) FROM users')" = "2"
