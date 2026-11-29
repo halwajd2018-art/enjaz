@@ -94,20 +94,11 @@ jobs:
       PGPASSWORD: local_test_only
     steps:
       - uses: actions/checkout@v4
-      - name: Pin PostgreSQL 16 clients to match the isolated server
+      - name: Verify PostgreSQL fixture runner
         run: |
-          set -euo pipefail
-          # Runners may have newer pg_dump versions; newer dumps can contain
-          # configuration statements unsupported by PostgreSQL 16.
-          if [[ ! -x /usr/lib/postgresql/16/bin/pg_dump ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y postgresql-client-16
-          fi
-          test -x /usr/lib/postgresql/16/bin/pg_dump
-          test -x /usr/lib/postgresql/16/bin/pg_restore
-          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-          /usr/lib/postgresql/16/bin/pg_dump --version
-          /usr/lib/postgresql/16/bin/pg_restore --version
+          command -v docker
+          command -v psql
+          docker image inspect postgres:16 --format '{{.RepoTags}}'
       - name: Create two separate fixture databases (synthetic data only)
         run: |
           set -euo pipefail
@@ -145,7 +136,11 @@ jobs:
           ISOLATED_RESTORE_ACK: I_VERIFIED_TARGET_IS_ISOLATED
         run: |
           set -euo pipefail
-          if ! bash scripts/backup_restore_drill.sh > /tmp/synthetic-restore.log 2>&1; then
+          # Run the helper with pg_dump/pg_restore v16 from the database's own
+          # trusted container image. The GitHub runner uses client v18.
+          if ! docker run --rm --network host --mount "type=bind,source=$PWD/scripts,target=/scripts,readonly" \
+            -e SOURCE_DATABASE_URL -e TARGET_DATABASE_URL -e ISOLATED_RESTORE_ACK \
+            postgres:16 bash /scripts/backup_restore_drill.sh > /tmp/synthetic-restore.log 2>&1; then
             echo 'Synthetic restore drill error output (NO production data):' >&2
             sed -E 's#postgresql://[^ ]+@#postgresql://[REDACTED]@#g' /tmp/synthetic-restore.log >&2
             exit 1
