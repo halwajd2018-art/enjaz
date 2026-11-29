@@ -2,16 +2,18 @@
 
 **البيئة:** مشروع إنجاز التجريبي في Railway، لا موقع `enjaz.sharedsys.net` الرئيسي.
 
-## ما جُهّز داخل Railway التجريبي
+**تحديث 29 نوفمبر 2026:** نطاق `sharedsys.net` موثّق لدى Resend وفق ما عرضه المستخدم؛ نجح إرسال البريد الفعلي ورمز OTP والموافقة ورابط التفعيل في مشروع الاختبار. أصبح `SMTP_PASSWORD` مهيأً في التجريب، و`REGISTRATION_ENABLED=true` فيه فقط. **في الإنتاج** أُعدّت متغيرات غير سرية كتغييرات معلقة مع `REGISTRATION_ENABLED=false`؛ لم تُنشر، ولا توجد أسرار إنتاج. راجع `FINAL_RELEASE_GATE_PR7_AR.md` لشروط النسخة الاحتياطية والنشر النهائية.
+
+## إعدادات Railway التجريبي الأصلية — للتوثيق التاريخي
 - `SMTP_HOST=smtp.resend.com`
 - `SMTP_PORT=465` (TLS من لحظة الاتصال)
 - `SMTP_USERNAME=resend`
 - `SMTP_FROM=no-reply@sharedsys.net`
 - `REGISTRATION_BASE_URL=https://enjaz-production.up.railway.app`
 - `REGISTRATION_OTP_PEPPER` تم توليده عشوائيًا وحفظه في متغيرات البيئة دون نشر قيمته.
-- `REGISTRATION_ENABLED=false` حتى اختبار مزود البريد.
+- `REGISTRATION_ENABLED=false` كان القيمة الأولية، **وتم تغييره إلى true في التجريب بعد نجاح اختبار البريد**.
 
-**غير المهيأ حتى الآن:** `SMTP_PASSWORD` (مفتاح Resend السري)، وتوثيق DNS للنطاق داخل Resend. لا تخزن المفتاح داخل GitHub أو ملف توثيق أو محادثة.
+**الحالة الحالية:** تم توثيق DNS وتوفير `SMTP_PASSWORD` في التجريب؛ **لم تُجهز أسرار الإنتاج بعد**. لا تخزن المفتاح داخل GitHub أو ملف توثيق أو محادثة.
 
 ## الخطوات داخل Resend (مطلوبة من مالك الحساب والنطاق)
 1. ادخل إلى [Resend Domains](https://resend.com/domains)، واختر **Add Domain** ثم `sharedsys.net`. يمكنك اختيار منطقة قريبة من المستلمين.
