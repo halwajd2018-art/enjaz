@@ -138,7 +138,11 @@ jobs:
           ISOLATED_RESTORE_ACK: I_VERIFIED_TARGET_IS_ISOLATED
         run: |
           set -euo pipefail
-          bash scripts/backup_restore_drill.sh > /tmp/synthetic-restore.log 2>&1
+          if ! bash scripts/backup_restore_drill.sh > /tmp/synthetic-restore.log 2>&1; then
+            echo 'Synthetic restore drill error output (NO production data):' >&2
+            sed -E 's#postgresql://[^ ]+@#postgresql://[REDACTED]@#g' /tmp/synthetic-restore.log >&2
+            exit 1
+          fi
           grep -q 'RESTORE DRILL PASSED' /tmp/synthetic-restore.log
           grep -q 'users=2 tasks=2' /tmp/synthetic-restore.log
           # Show only non-sensitive smoke-test result.
