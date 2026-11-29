@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - main.py
+      - Dockerfile
       - app.js
       - style.css
       - tests/**
@@ -33,6 +34,11 @@ jobs:
           node --check app.js
           python -m py_compile main.py
           python -m py_compile tests/test_registration.py
+          grep -q -- '--no-proxy-headers' Dockerfile
+          if grep -q -- "--forwarded-allow-ips='*'" Dockerfile; then
+            echo 'Unrestricted proxy trust is not allowed' >&2
+            exit 1
+          fi
       - name: Run tests using isolated SQLite DB and mocked SMTP / LiveKit
         run: |
           mkdir -p /tmp/enjaz-registration-check/app/static
