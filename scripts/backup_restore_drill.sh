@@ -69,7 +69,9 @@ digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
 size_bytes=$(wc -c < "$archive" | tr -d ' ')
 
 echo "Restoring into isolated target (never into source)"
-pg_restore --no-owner --no-acl --exit-on-error --dbname="$TARGET_DATABASE_URL" "$archive"
+# --clean --if-exists handles built-in public schemas on the scratch DB.
+# This may drop/recreate restored objects on the isolated TARGET only.
+pg_restore --no-owner --no-acl --exit-on-error --clean --if-exists --dbname="$TARGET_DATABASE_URL" "$archive"
 
 # Sensitive row contents are never printed; these counts are for smoke validation.
 users_count=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM users')
