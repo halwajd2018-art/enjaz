@@ -85,6 +85,68 @@ class RegistrationSecurityTests(unittest.TestCase):
             self.assertEqual(e.exception.status_code,503)
             self.assertEqual(self.db.scalar(m.select(m.func.count(m.RegistrationRequest.id))),0)
 
+    def test_existing_accounts_and_closed_requests_cannot_bypass_otp_request_limits(self):
+        # The public response is deliberately generic for already-existing accounts,
+        # but repeat POSTs must not allow unlimited database queries.
+        for _ in range(3):
+            response=m.register_start(m.RegistrationStartBody(
+                full_name='Existing Employee',email=self.staff.email),
+                request=self.client,db=self.db)
+            self.assertTrue(response['ok'])
+        self.assertEqual(len(self.sent),0)
+        with self.assertRaises(HTTPException) as blocked:
+            m.register_start(m.RegistrationStartBody(
+                full_name='Existing Employee',email=self.staff.email),
+                request=self.client,db=self.db)
+        self.assertEqual(blocked.exception.status_code,429)
+        with self.assertRaises(HTTPException) as blocked:
+            m.register_resend(m.RegistrationEmailBody(email=self.staff.email),
+                request=self.client,db=self.db)
+        self.assertEqual(blocked.exception.status_code,429)
+        self.assertEqual(self.db.scalar(m.select(m.func.count(m.RegistrationSendAttempt.id))),3)
+
+    def test_client_rate_limit_is_bounded_across_distinct_email_addresses(self):
+        for i in range(20):
+            result=m.register_start(m.RegistrationStartBody(
+                full_name='Load Test Employee',email=f'tester{i}@example.invalid'),
+                request=self.client,db=self.db)
+            self.assertTrue(result['ok'])
+        self.assertEqual(len(self.sent),20)
+        with self.assertRaises(HTTPException) as denied:
+            m.register_start(m.RegistrationStartBody(
+                full_name='Load Test Employee',email='extra@example.invalid'),
+                request=self.client,db=self.db)
+        self.assertEqual(denied.exception.status_code,429)
+        self.assertEqual(len(self.sent),20)
+        self.assertEqual(self.db.scalar(m.select(m.func.count(m.RegistrationSendAttempt.id))),20)
+
+    def test_edge_client_identity_ignores_spoofed_forwarded_for(self):
+        from starlette.requests import Request
+        def r(headers,peer='192.0.2.8'):
+            raw=[(k.lower().encode(),v.encode()) for k,v in headers.items()]
+            return Request({'type':'http','method':'POST','path':'/api/registration/start',
+                'raw_path':b'/api/registration/start','headers':raw,
+                'query_string':b'','client':(peer,12345),
+                'server':('example.invalid',443),'scheme':'https'})
+        ordinary=r({'x-forwarded-for':'1.2.3.4'})
+        injected=r({'x-forwarded-for':'5.6.7.8'})
+        with patch.dict(os.environ,{'REGISTRATION_TRUST_RAILWAY_EDGE':'false'}):
+            self.assertEqual(m.reg_client_fingerprint(ordinary),
+                             m.reg_client_fingerprint(injected))
+            self.assertEqual(m.reg_client_fingerprint(r({'x-real-ip':'8.8.8.8'})),
+                             m.reg_client_fingerprint(ordinary))
+        with patch.dict(os.environ,{'REGISTRATION_TRUST_RAILWAY_EDGE':'true'}):
+            self.assertEqual(m.reg_client_fingerprint(r({
+                'x-real-ip':'198.51.100.27','x-forwarded-for':'1.2.3.4'})),
+                m.reg_client_fingerprint(r({'x-real-ip':'198.51.100.27',
+                                            'x-forwarded-for':'9.8.7.6'})))
+            self.assertNotEqual(m.reg_client_fingerprint(r({'x-real-ip':'198.51.100.27'})),
+                                m.reg_client_fingerprint(r({'x-real-ip':'198.51.100.28'})))
+            self.assertEqual(m.reg_client_fingerprint(r({'x-real-ip':'not-an-ip'})),
+                             m.reg_client_fingerprint(ordinary))
+            self.assertEqual(m.reg_client_fingerprint(r({'x-real-ip':'1.1.1.1,2.2.2.2'})),
+                             m.reg_client_fingerprint(ordinary))
+
     def test_otp_required_and_no_account_created_preapproval(self):
         code=self.begin()
         req=self.db.scalar(m.select(m.RegistrationRequest).where(
