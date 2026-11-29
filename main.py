@@ -886,13 +886,15 @@ def register_start(data:RegistrationStartBody,request:Request,db:Session=Depends
 def register_resend(data:RegistrationEmailBody,request:Request,db:Session=Depends(get_db)):
     require_registration_available()
     email=registration_email_address(data.email)
+    # Acquire the global rate-limit lock before locking the application row,
+    # matching register_start's lock order to avoid PostgreSQL deadlocks.
+    reg_limit_email_sends(db,request,email)
     reg=db.scalar(select(RegistrationRequest).where(
         RegistrationRequest.email==email).with_for_update())
     if reg and reg.status=='otp_pending' and reg.last_sent_at:
         recent=reg.last_sent_at.replace(tzinfo=reg.last_sent_at.tzinfo or UTC)
         if NOW()<recent+timedelta(seconds=60):
             raise HTTPException(429,'انتظر دقيقة قبل طلب رمز تحقق جديد')
-    reg_limit_email_sends(db,request,email)
     if reg and reg.status=='otp_pending':
         reg_send_otp(db,reg,request)
     else:
