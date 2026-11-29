@@ -32,8 +32,8 @@ fi
 
 # Fail closed: the operator must have pre-provisioned a dedicated marker on the
 # scratch database only. No production database should have this schema.
-target_guard=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT to_regclass('restore_drill_guard.authorization')")
-if [[ "$target_guard" != "restore_drill_guard.authorization" ]]; then
+target_guard=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema='restore_drill_guard' AND table_name='authorization')")
+if [[ "$target_guard" != "t" ]]; then
   echo "ERROR: isolated target authorization marker is absent" >&2
   exit 2
 fi
