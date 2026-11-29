@@ -3,6 +3,7 @@ import csv
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import mimetypes
 import os
@@ -717,11 +718,32 @@ def reg_token_digest(token:str)->str:
     return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 def reg_client_fingerprint(request:Request)->str:
-    # Do not trust user-controlled X-Forwarded-For headers here.
-    address=(request.client.host if request.client else 'unknown')
+    """Use Railway's overwritten X-Real-IP only when the deployment explicitly trusts its edge.
+
+    Uvicorn proxy headers are disabled at the server entrypoint, preventing
+    untrusted X-Forwarded-For from rewriting request.client.
+    All project-internal services must remain trusted: a private-network
+    caller can forge X-Real-IP and must not be given public ingress access.
+    """
+    address=request.client.host if request.client else 'unknown'
+    if os.getenv('REGISTRATION_TRUST_RAILWAY_EDGE','').lower()=='true':
+        edge_address=request.headers.get('x-real-ip','').strip()
+        if edge_address and len(edge_address)<=45 and ',' not in edge_address:
+            try:
+                address=str(ipaddress.ip_address(edge_address))
+            except ValueError:
+                pass
+    try:
+        address=str(ipaddress.ip_address(address))
+    except ValueError:
+        address='unidentified'
     return reg_hmac('ip:'+address)
 
 def reg_limit_email_sends(db:Session,request:Request,email:str):
+    # Hold one transaction-level database lock so parallel requests cannot
+    # independently pass the hourly limits before their insert commits.
+    if db.bind.dialect.name=='postgresql':
+        db.execute(select(func.pg_advisory_xact_lock(4994036513137159169)))
     now=NOW()
     current=now-timedelta(hours=1)
     mailhash=reg_hmac('mail:'+email)
@@ -772,7 +794,6 @@ def reg_send_otp(db:Session,req:RegistrationRequest,request:Request):
         recent=req.last_sent_at.replace(tzinfo=req.last_sent_at.tzinfo or UTC)
         if now<recent+timedelta(seconds=60):
             raise HTTPException(429,'انتظر دقيقة قبل طلب رمز تحقق جديد')
-    reg_limit_email_sends(db,request,req.email)
     code=f'{secrets.randbelow(1000000):06d}'
     nonce=secrets.token_urlsafe(24)
     req.otp_nonce=nonce
@@ -834,13 +855,19 @@ def register_start(data:RegistrationStartBody,request:Request,db:Session=Depends
     require_registration_available()
     email=registration_email_address(data.email)
     name=registration_full_name(data.full_name)
+    # Apply the same per-email, per-client and global quota for all addresses,
+    # including previously registered/decided addresses. Do not allow unlimited
+    # cheap duplicate-signup requests to bypass rate limiting.
+    reg_limit_email_sends(db,request,email)
     current=db.scalar(select(User.id).where(User.email==email))
     if current:
+        db.commit()
         return {'ok':True,'message':REGISTRATION_GENERIC}
     # Serialize repeated submissions for an existing application.
     reg=db.scalar(select(RegistrationRequest).where(
         RegistrationRequest.email==email).with_for_update())
     if reg and reg.status!='otp_pending':
+        db.commit()
         return {'ok':True,'message':REGISTRATION_GENERIC}
     if not reg:
         reg=RegistrationRequest(full_name=name,email=email,status='otp_pending',created_at=NOW())
@@ -861,8 +888,15 @@ def register_resend(data:RegistrationEmailBody,request:Request,db:Session=Depend
     email=registration_email_address(data.email)
     reg=db.scalar(select(RegistrationRequest).where(
         RegistrationRequest.email==email).with_for_update())
+    if reg and reg.status=='otp_pending' and reg.last_sent_at:
+        recent=reg.last_sent_at.replace(tzinfo=reg.last_sent_at.tzinfo or UTC)
+        if NOW()<recent+timedelta(seconds=60):
+            raise HTTPException(429,'انتظر دقيقة قبل طلب رمز تحقق جديد')
+    reg_limit_email_sends(db,request,email)
     if reg and reg.status=='otp_pending':
         reg_send_otp(db,reg,request)
+    else:
+        db.commit()
     return {'ok':True,'message':REGISTRATION_GENERIC}
 
 @app.post('/api/registration/verify')
