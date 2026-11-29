@@ -11,6 +11,8 @@ on:
       - tests/**
       - .github/workflows/registration-review.yml
       - FINAL_RELEASE_GATE_PR7_AR.md
+      - BACKUP_RESTORE_DRILL_AR.md
+      - scripts/**
   workflow_dispatch:
 
 permissions:
@@ -35,6 +37,9 @@ jobs:
           node --check app.js
           python -m py_compile main.py
           python -m py_compile tests/test_registration.py
+          bash -n scripts/backup_restore_drill.sh
+          grep -Fq 'ENJAZ_ISOLATED_RESTORE_TARGET_ONLY' scripts/backup_restore_drill.sh
+          grep -Fq 'ISOLATED_RESTORE_ACK' scripts/backup_restore_drill.sh
           grep -q -- '--no-proxy-headers' Dockerfile
           if grep -Fq -- "--forwarded-allow-ips='*'" Dockerfile; then
             echo 'Unrestricted proxy trust is not allowed' >&2
