@@ -94,13 +94,20 @@ jobs:
       PGPASSWORD: local_test_only
     steps:
       - uses: actions/checkout@v4
-      - name: Ensure PostgreSQL client tools are available
+      - name: Pin PostgreSQL 16 clients to match the isolated server
         run: |
-          if ! command -v pg_dump >/dev/null || ! command -v pg_restore >/dev/null; then
+          set -euo pipefail
+          # Runners may have newer pg_dump versions; newer dumps can contain
+          # configuration statements unsupported by PostgreSQL 16.
+          if [[ ! -x /usr/lib/postgresql/16/bin/pg_dump ]]; then
             sudo apt-get update -qq
             sudo apt-get install -y postgresql-client-16
           fi
-          pg_dump --version
+          test -x /usr/lib/postgresql/16/bin/pg_dump
+          test -x /usr/lib/postgresql/16/bin/pg_restore
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/16/bin/pg_dump --version
+          /usr/lib/postgresql/16/bin/pg_restore --version
       - name: Create two separate fixture databases (synthetic data only)
         run: |
           set -euo pipefail
