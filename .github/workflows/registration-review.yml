@@ -10,6 +10,7 @@ on:
       - style.css
       - tests/**
       - .github/workflows/registration-review.yml
+      - FINAL_RELEASE_GATE_PR7_AR.md
   workflow_dispatch:
 
 permissions:
@@ -35,7 +36,7 @@ jobs:
           python -m py_compile main.py
           python -m py_compile tests/test_registration.py
           grep -q -- '--no-proxy-headers' Dockerfile
-          if grep -q -- "--forwarded-allow-ips='*'" Dockerfile; then
+          if grep -Fq -- "--forwarded-allow-ips='*'" Dockerfile; then
             echo 'Unrestricted proxy trust is not allowed' >&2
             exit 1
           fi
@@ -53,3 +54,12 @@ jobs:
           curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 \
             https://enjaz-production.up.railway.app/api/registration/config \
             | python -c "import json,sys; d=json.load(sys.stdin); assert isinstance(d['registration_enabled'],bool); assert d['otp_minutes']==10"
+      - name: Verify production-like staging security headers
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 15 \
+            -D /tmp/enjaz-staging-headers -o /dev/null \
+            https://enjaz-production.up.railway.app/api/registration/config
+          grep -qi '^strict-transport-security:' /tmp/enjaz-staging-headers
+          grep -qi '^x-frame-options: DENY' /tmp/enjaz-staging-headers
+          grep -qi '^referrer-policy: no-referrer' /tmp/enjaz-staging-headers
+          grep -qi '^cache-control: no-store' /tmp/enjaz-staging-headers
