@@ -30,10 +30,21 @@ if [[ -z "$source_identity" || -z "$target_identity" || "$source_identity" == "$
   exit 2
 fi
 
-# Fail closed: target must be an isolated EMPTY scratch database.
-target_tables=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') AND schemaname NOT LIKE 'pg_toast%'")
+# Fail closed: the operator must have pre-provisioned a dedicated marker on the
+# scratch database only. No production database should have this schema.
+target_guard=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT to_regclass('restore_drill_guard.authorization')")
+if [[ "$target_guard" != "restore_drill_guard.authorization" ]]; then
+  echo "ERROR: isolated target authorization marker is absent" >&2
+  exit 2
+fi
+target_marker=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT marker FROM restore_drill_guard.authorization LIMIT 1")
+if [[ "$target_marker" != "ENJAZ_ISOLATED_RESTORE_TARGET_ONLY" ]]; then
+  echo "ERROR: target authorization marker is incorrect" >&2
+  exit 2
+fi
+target_tables=$(psql "$TARGET_DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema','restore_drill_guard') AND schemaname NOT LIKE 'pg_toast%'")
 if [[ "$target_tables" != "0" ]]; then
-  echo "ERROR: target already contains user tables; refusing any restoration" >&2
+  echo "ERROR: target contains non-guard user tables; refusing any restoration" >&2
   exit 2
 fi
 
